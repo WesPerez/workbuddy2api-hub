@@ -175,6 +175,19 @@ prefers the better implementation. Commit count follows actual responsibilities.
    runtime identities, verify file hashes and a real reply, record evidence and
    retire only this upgrade's temporary processes and credentials.
 
+9. **同步服务器 canonical 源码。** 发布和运行验收完成后，读取远端 `mine` 的最终
+   SHA，并让服务器 canonical 仓库 `/root/workbuddy-hub` 的 `mine` 精确对齐该提交，
+   同时核对工作区干净、`HEAD` 与 `origin/mine` 相同。历史重组的精确租约推送完成后，
+   不得用旧的 tracking ref 快进 canonical 源码；应按已记录旧 SHA 更新分支引用。
+   只有检查确认该目录没有未提交修改或其他写入者后才同步。部署时 `/opt` 的 release SHA
+   仍须独立验收；源码对齐不能替代运行身份及健康检查。
+   After publishing and runtime acceptance, align the server's canonical `/root/workbuddy-hub`
+   checkout to the exact final `origin/mine` SHA and verify a clean worktree and matching
+   `HEAD`. After an exact-lease history rewrite, update the canonical branch from the
+   recorded old SHA instead of merging the stale tracking ref. Sync only after confirming
+   there are no local edits or concurrent writers. Verify the `/opt` release SHA separately;
+   source synchronization does not replace runtime identity or health checks.
+
 源码恢复分支不是镜像备份。镜像保留仍服从主机“仅保正在使用版本”的统一合同；
 业务数据和原生代码恢复链按 updater 维护。若上游已追平、没有功能差异，不必制造空提交。
 Source recovery refs are separate from image retention. Do not manufacture commits
