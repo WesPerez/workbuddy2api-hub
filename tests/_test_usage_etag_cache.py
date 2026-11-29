@@ -20,8 +20,8 @@
 5. 304 是「内容没变」的答复，不是免鉴权的捷径：未授权时该 401 还是 401，哪怕
    请求带着一个完全正确的 If-None-Match。[9] 就是为这条安全红线设的。
 
-套件在空闲端口上起一个真实网关，用真 HTTP 走一遍完整周期。WB_STATS_TTL 压到
-4 秒，让「缓存重建」在一次测试里就能发生，而不是等 30 分钟。
+套件在空闲端口上起一个真实网关，用真 HTTP 走一遍完整周期。测试固定网关的
+缓存时钟，仅在验证缓存过期时推进，避免慢速运行器影响请求的缓存代次。
 
     python tests/_test_usage_etag_cache.py
 """
@@ -52,7 +52,6 @@ COVERED = ("/usage", "/v1/usage", "/usage/perf", "/usage/analytics",
 # 没被覆盖的接口：/usage/recent 每次新请求都进榜，服务端没有缓存、也就没有稳定
 # 的校验符可发，照旧整份重取（面板那一侧同样没给它 POLL_READ）。
 UNCOVERED = ("/usage/recent",)
-# 4 秒 TTL：够"同一份缓存期间"连续发几个请求，也够等一次重建。
 TTL = 4.0
 
 
@@ -73,6 +72,18 @@ os.makedirs(usage_dir)
 store = os.path.join(work, "accounts")
 os.makedirs(store)
 log_path = os.path.join(usage_dir, "usage.jsonl")
+clock_dir = os.path.join(work, "clock")
+os.makedirs(clock_dir)
+clock_step = 0
+
+
+def expire_cache():
+    global clock_step
+    clock_step += 1
+    # Publish an empty marker rather than rewriting a file the Windows child
+    # might have open. Only the test advances this clock.
+    with open(os.path.join(clock_dir, str(clock_step)), "x"):
+        pass
 
 
 def row(at, total_tokens=100, realm="intl", account="a1", model="m1", credit=0.5):
@@ -95,12 +106,36 @@ def append_row(item):
         fh.write(json.dumps(item) + "\n")
 
 
-now = time.time()
+now = time.mktime(time.localtime()[:3] + (12, 0, 0, 0, 0, -1))
 write_rows([row(now - 600 - 30 * i, total_tokens=100 + i, account="a%d" % (i % 2 + 1))
             for i in range(12)])
 
+GATEWAY = """
+from pathlib import Path
+import sys
+import time
+import wb_proxy
+
+directory, start, ttl = Path(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3])
+
+class CacheClock:
+    def time(self):
+        step = 0
+        while (directory / str(step + 1)).is_file():
+            step += 1
+        return start + step * (ttl + 1)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+# Only the gateway module uses the synthetic clock. HTTP deadlines and
+# background helpers continue using their real clocks.
+wb_proxy.time = CacheClock()
+sys.argv = ['wb_proxy.py', *sys.argv[4:]]
+wb_proxy.main()
+"""
 proc = life.spawn_managed(
-    [PY, os.path.join(ROOT, "wb_proxy.py"), "--port", str(port), "--host", "127.0.0.1",
+    [PY, "-c", GATEWAY, clock_dir, str(now), str(TTL), "--port", str(port), "--host", "127.0.0.1",
      "--accounts-dir", store],
     cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
     env=dict(os.environ, WB_PROXY_USAGE_DIR=usage_dir, WB_STATS_TTL=str(TTL)))
@@ -270,7 +305,7 @@ try:
               "%s / %d vs %d bytes" % (status, len(again), len(first)))
 
     print("[6] 校验符必须描述它一起发出去的那份 body（重建那一轮尤其关键）")
-    time.sleep(TTL + 0.4)
+    expire_cache()
     for path in COVERED:
         status, headers, body = poll(path)          # 这一轮触发重建
         tag = etag_of(headers)
@@ -289,7 +324,7 @@ try:
     before = {}
     for path in COVERED:
         before[path] = synced_tag(path)
-    time.sleep(TTL + 0.4)
+    expire_cache()
     for path in COVERED:
         tag = synced_tag(path)                      # 已经历一次重建
         check("%s 重建后仍带 ETag" % path, is_strong_tag(tag), tag)
@@ -312,8 +347,8 @@ try:
             before[path] = etag_of(headers)
             before_body[path] = body
     # 追加一行 = 一个新请求落进日志（生产里就是这么变的）。
-    append_row(row(time.time() - 5, total_tokens=999999, account="a9", model="m9"))
-    time.sleep(TTL + 0.4)
+    append_row(row(now + clock_step * (TTL + 1) - 5, total_tokens=999999, account="a9", model="m9"))
+    expire_cache()
     for path in COVERED:
         status, headers, body = poll(path, {"If-None-Match": before[path]})
         check("%s 数据变化后旧 tag 回 200（不是 304）" % path, status == 200, status)
