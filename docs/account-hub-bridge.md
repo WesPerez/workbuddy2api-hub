@@ -18,7 +18,9 @@ access/refresh token；Account Hub 只保存 `accountRef`、UID、realm 和委�
 1. 用 Account Hub 的“连接 WorkBuddy”或其 `scripts/workbuddy-authorize.mjs`
    接入，核对预期 GitHub 身份、`realm=intl` 与委托引用。重复打开会对账已有交付。
 2. 用受限 bridge 令牌调用 `POST /bridge/v1/routes/reconcile`（可传 `uid`）让
-   运行中的 Hub 获取 API 租约；`GET /bridge/v1/accounts` 返回不含凭据的
+   运行中的 Hub 为启用的账号获取 API 租约；停用账号返回
+   `skipped: "account_disabled"`，不分配租约，也不改原登录出口或委托资料。
+   `GET /bridge/v1/accounts` 返回不含凭据的
    `egress`，核对 `platform=AppsGlobal`、`key=wb-*`、代次、IP 和可用状态。
    `/var/lib/workbuddy-hub/resin-leases.json` 是不含凭据的最近回执。
 

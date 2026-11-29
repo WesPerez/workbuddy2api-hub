@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -335,6 +336,45 @@ class BridgeTests(unittest.TestCase):
         serialized = json.dumps(result)
         self.assertNotIn("synthetic-proxy-secret", serialized)
         self.assertNotIn(token(), serialized)
+
+    @patch.dict(os.environ, {"WB_RESIN_PLATFORM": "AppsGlobal", "WB_RESIN_SHORT_KEYS": "1"})
+    def test_reconcile_does_not_allocate_or_change_disabled_accounts(self):
+        enabled = self.delegated()
+        disabled = accounts.Account({"uid": "disabled-uid", "realm": "intl", "enabled": False,
+            "source": "account-hub", "bridgeRef": "account-hub:10", "bridgeRoute": route(),
+            "bridgeTask": "retained-task", "bridgeRevision": "retained-version",
+            "accessToken": token("disabled-uid"), "refreshToken": "retained-secret"})
+        self.pool.add(disabled)
+        account_file = Path(disabled.path)
+        original = account_file.read_bytes()
+        token_file = Path(self.temp.name) / "bridge.token"
+        token_file.write_text("synthetic-bridge-token")
+
+        def reconcile(payload):
+            data = json.dumps(payload).encode()
+            replies = []
+            request = SimpleNamespace(path="/bridge/v1/routes/reconcile", command="POST",
+                headers={"Authorization": "Bearer synthetic-bridge-token", "Content-Length": str(len(data))},
+                rfile=io.BytesIO(data), _json=lambda status, body: replies.append((status, body)))
+            self.assertTrue(bridge.dispatch(request, SimpleNamespace(POOL=self.pool)))
+            status, body = replies[0]
+            self.assertEqual(status, 200)
+            return {row["uid"]: row for row in body["accounts"]}
+
+        with patch.dict(os.environ, {"WB_BRIDGE_TOKEN_FILE": str(token_file)}), \
+                patch.object(bridge, "instance", return_value=self.bridge), \
+                patch.object(wb_resin, "proxy_for") as acquire:
+            rows = reconcile({})
+            acquire.assert_called_once_with(enabled)
+            self.assertTrue(rows[enabled.uid]["ok"])
+            self.assertEqual(rows[disabled.uid]["skipped"], "account_disabled")
+            self.assertFalse(rows[disabled.uid]["enabled"])
+            acquire.reset_mock()
+            self.assertEqual(reconcile({"uid": disabled.uid}), {disabled.uid: rows[disabled.uid]})
+            acquire.assert_not_called()
+
+        self.assertEqual(account_file.read_bytes(), original)
+        self.assertNotIn("retained-secret", json.dumps(rows))
 
     def test_forget_route_drops_the_cached_generation(self):
         acc = self.delegated()

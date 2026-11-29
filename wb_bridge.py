@@ -632,6 +632,11 @@ def dispatch(handler, proxy):
                         continue
                     try:
                         with account._refresh_lock:
+                            if not account.enabled:
+                                results.append({**public_account(account), "ok": True,
+                                                "skipped": "account_disabled",
+                                                "egress": wb_resin.public_route(account)})
+                                continue
                             if not wb_resin.enabled(account):
                                 raise ValueError("account lease recovery is not configured")
                             wb_resin.proxy_for(account)
