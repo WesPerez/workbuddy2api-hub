@@ -26904,6 +26904,8 @@ def _bootstrap_runtime(args):
     backfill_media_prices()
     POOL = wb_accounts.AccountPool(ACCOUNTS_DIR, log=log)
     POOL.load()
+    if wb_bridge.short_resin_keys_enabled():
+        wb_bridge.instance(POOL)
     POOL.apply_proxy_slots()
     apply_reserve_credits()
     # WB_MAX_CONCURRENT_CHAT=auto: size the chat ceiling from the pool that was

@@ -232,6 +232,7 @@ python tests/run_all.py realm      # 只跑名字里含 realm 的
 
 ### Unreleased
 
+- 在已配置 Resin 的安装中启用 `WB_RESIN_SHORT_KEYS=1` 后，经授权回执确认归属的账号使用 `wb-<ID>`。With short keys enabled, verified bridge accounts use their Hub ID as their Resin account key.
 - **新导航筛选栏 / New navigation filters**：修复旧布局 CSS 隐藏新版账号等筛选入口。Keep filter controls visible in the default new navigation.
 - **错误归因与新版排空 / Failure attribution and draining**：区分客户端关闭与上游断流，失败用量保留流式标志；CodeArts 未知结果不重放，媒体及 CodeArts 活跃请求纳入排空。Distinguish downstream cancellation from upstream failures, retain stream mode and fence newly introduced request paths during deployment.
 - **个性化维护分支同步 v2.0.0 / Custom branch sync**：保留 Account Hub 委托、令牌唯一写入、受管出口与独立能力来源、真实截断/取消记账、子路径及精确版本发布；采用上游新导航、账号分页、CodeArts/媒体能力和请求修复。维护流程与职责见 [docs/MINE.md](docs/MINE.md)。Retain delegation, credential ownership, fenced egress, truthful terminal accounting and verified deployment while adopting upstream features.

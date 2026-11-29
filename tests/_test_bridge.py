@@ -40,8 +40,8 @@ class BridgeTests(unittest.TestCase):
     def tearDown(self):
         self.bridge.db.close(); self.env.stop(); self.temp.cleanup()
 
-    def pending(self, uid=None):
-        payload = {"accountRef": "account-hub:instance:9", "idempotencyKey": "synthetic-login-001",
+    def pending(self, uid=None, *, ref="account-hub:instance:9", suffix="001"):
+        payload = {"accountRef": ref, "idempotencyKey": "synthetic-login-" + suffix,
                    "githubLogin": "WesPerez", "route": route(), "expectedUid": uid}
         with patch.object(accounts, "http_json", return_value={"data": {"state": "synthetic-state", "authUrl": "https://www.workbuddy.ai/login?state=synthetic-state"}}):
             return self.bridge.start(payload)
@@ -84,8 +84,9 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(captured[0][1], bridge.guarded_proxy(route()))
         self.assertTrue(committed.is_set())
 
+    @patch.dict(os.environ, {"WB_RESIN_SHORT_KEYS": "1", "WB_RESIN_PLATFORM": "AppsGlobal"})
     def test_first_link_can_verify_a_known_official_uid_and_recover_account_commit(self):
-        pending = self.pending("official-uid")
+        pending = self.pending("official-uid", ref="account-hub:9")
         response = {"code": 0, "data": {"accessToken": token(), "refreshToken": "synthetic-refresh"}}
         persist = self.bridge.persist
         def interrupt(row):
@@ -94,12 +95,48 @@ class BridgeTests(unittest.TestCase):
         with patch.object(accounts, "http_json", return_value=response), patch.object(accounts, "fetch_account_profile", return_value=("official-uid", "Name")), patch.object(self.bridge, "persist", side_effect=interrupt):
             with self.assertRaises(OSError): self.bridge.poll(pending["id"])
         self.assertEqual(len(self.pool.accounts), 1)
-        self.bridge.db.close(); self.pool = accounts.AccountPool(self.pool.dir); self.pool.load(); self.bridge = bridge.Bridge(self.pool)
+        self.bridge.db.close()
         with patch.object(accounts, "http_json") as network:
-            result = self.bridge.poll(pending["id"]); network.assert_not_called()
+            self.pool = accounts.AccountPool(self.pool.dir)
+            self.pool.load()
+            self.bridge = bridge.Bridge(self.pool)
+            result = self.bridge.poll(pending["id"])
+            network.assert_not_called()
         self.assertEqual(result["status"], "ready")
+        self.assertEqual(wb_resin.identity(self.pool.accounts[0]), "wb-9")
         self.assertNotIn("accessToken", json.dumps(result))
         self.assertNotIn("candidate", json.loads(self.bridge.stored(pending["id"])["payload"]))
+
+    @patch.dict(os.environ, {"WB_RESIN_SHORT_KEYS": "1", "WB_RESIN_PLATFORM": "AppsGlobal"})
+    def test_numbered_resin_key_is_owned_by_the_committed_ref_and_uid(self):
+        ref = "account-hub:9"
+        pending = self.pending("official-uid", ref=ref)
+        response = {"code": 0, "data": {"accessToken": token(), "refreshToken": "synthetic-refresh"}}
+        with patch.object(accounts, "http_json", return_value=response), \
+                patch.object(accounts, "fetch_account_profile", return_value=("official-uid", "Name")) as profile:
+            self.assertEqual(self.bridge.poll(pending["id"])["status"], "ready")
+            self.assertTrue(profile.call_args.kwargs["login_route"])
+        account = self.pool.get("official-uid")
+        self.assertEqual(wb_resin.identity(account), "wb-9")
+        self.assertNotEqual(wb_resin.identity(accounts.Account({"uid": "official-uid", "realm": "intl",
+                            "bridgeRef": ref, "source": "account-hub"})), "wb-9")
+
+        self.bridge.db.close()
+        self.pool = accounts.AccountPool(self.pool.dir)
+        self.pool.load()
+        self.bridge = bridge.Bridge(self.pool)
+        account = self.pool.get("official-uid")
+        self.assertEqual(wb_resin.identity(account), "wb-9")
+        with self.pool._lock:
+            account.delete()
+            self.pool.accounts.remove(account)
+        pending = self.pending("another-uid", ref=ref, suffix="002")
+        response["data"]["accessToken"] = token("another-uid")
+        with patch.object(accounts, "http_json", return_value=response), \
+                patch.object(accounts, "fetch_account_profile", return_value=("another-uid", "Name")):
+            with self.assertRaisesRegex(ValueError, "already assigned"):
+                self.bridge.poll(pending["id"])
+        self.assertEqual(self.pool.accounts, [])
 
     def test_failed_file_save_never_commits_ready(self):
         pending = self.pending()

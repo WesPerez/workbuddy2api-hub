@@ -238,7 +238,7 @@ def web_origin_for(realm):
     return WEB_ORIGIN_CN if str(realm or "").lower() == "cn" else WEB_ORIGIN
 
 
-def fetch_account_profile(account, timeout=15):
+def fetch_account_profile(account, timeout=15, *, login_route=False):
     """Web-console account profile -> (uid, nickname), nothing else.
 
     The endpoint also returns phoneNumber and other personal fields; this
@@ -254,7 +254,7 @@ def fetch_account_profile(account, timeout=15):
             "Origin": origin,
             "Referer": origin + "/profile/account-settings",
             "User-Agent": WEB_USER_AGENT,
-        })
+        }, login_route=login_route)
     req = urllib.request.Request(
         origin + PROFILE_PATH, method="GET",
         headers=headers,
@@ -1235,11 +1235,11 @@ class Account(object):
     def proxy(self, value):
         self._proxy = value
 
-    def request_snapshot(self, purpose="chat", header_factory=None):
+    def request_snapshot(self, purpose="chat", header_factory=None, *, login_route=False):
         """Read one credential generation and its route before an HTTP call."""
         with self._refresh_lock:
             headers = header_factory() if header_factory else self.headers(purpose)
-            return headers, self.proxy
+            return headers, wb_bridge.guarded_proxy(self.bridge_route) if login_route else self.proxy
 
     def capability_snapshot(self, kind, path='', native_base=None, header_factory=None):
         """Bind one capability URL, credential generation and managed route."""

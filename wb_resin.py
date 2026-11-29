@@ -126,6 +126,8 @@ def enabled(account):
 
 
 def identity(account):
+    if wb_bridge.short_resin_keys_enabled() and getattr(account, "resin_short_key", ""):
+        return account.resin_short_key
     return "wb-" + hashlib.sha256((account.bridge_ref + ":" + account.uid).encode()).hexdigest()[:24]
 
 
@@ -144,6 +146,15 @@ def source_route(account):
 def account_lock(uid):
     with _lock:
         return _account_locks.setdefault(uid, threading.RLock())
+
+
+def set_short_key(account, short_key):
+    with account_lock(account.uid):
+        previous = identity(account)
+        account.resin_short_key = short_key
+        if identity(account) != previous:
+            with _lock:
+                _states.pop(account.uid, None)
 
 
 def _control(route, action, body):
@@ -210,14 +221,27 @@ def _publish(uid, state):
             raise RouteUnavailable("Resin lease receipt could not be saved") from None
 
 
+def _same_route(state, key, platform):
+    return state.get("key") == key and (state.get("binding") or {}).get("platform") == platform
+
+
+def _same_observation(state, route):
+    binding = route["binding"]
+    return _same_route(state, route["key"], binding["platform"]) and all(
+        state["binding"].get(field) == binding.get(field)
+        for field in ("platformId", "nodeHash", "ip", "leaseCreatedAt")
+    )
+
+
 def _acquire(uid, route, force=False):
     with account_lock(uid):
         now = time.time()
         state = _states.get(uid, {})
-        same = state.get("key") == route["key"] and (state.get("binding") or {}).get("platform") == route["binding"]["platform"]
-        if same and not force and state.get("retryAt", 0) > now:
+        if not _same_route(state, route["key"], route["binding"]["platform"]):
+            state = {}
+        if not force and state.get("retryAt", 0) > now:
             raise RouteUnavailable("Resin route is cooling; account request stopped")
-        if same and not force and state.get("status") == "available" and now - state.get("checkedAt", 0) < CACHE_SECONDS:
+        if not force and state.get("status") == "available" and now - state.get("checkedAt", 0) < CACHE_SECONDS:
             return ManagedProxy({**route, "binding": state["binding"]}, uid)
         try:
             result = _control(route, "acquire", {"target_host": TARGET})
@@ -242,7 +266,8 @@ def _acquire(uid, route, force=False):
 
 
 def proxy_for(account):
-    return _acquire(account.uid, source_route(account))
+    with account_lock(account.uid):
+        return _acquire(account.uid, source_route(account))
 
 
 def forget_route(account):
@@ -281,7 +306,11 @@ def transport_failure(error):
 
 
 def reacquire(proxy):
-    return _acquire(proxy.uid, proxy.route, force=True)
+    with account_lock(proxy.uid):
+        state = _states.get(proxy.uid, {})
+        if not _same_route(state, proxy.route["key"], proxy.route["binding"]["platform"]):
+            raise RouteUnavailable("Resin account route was replaced")
+        return _acquire(proxy.uid, proxy.route, force=True)
 
 
 def note_failure(proxy, error=None, reason="transport_error"):
@@ -290,7 +319,7 @@ def note_failure(proxy, error=None, reason="transport_error"):
     with account_lock(proxy.uid):
         state = _states.get(proxy.uid, {})
         binding = proxy.route["binding"]
-        if state.get("binding", {}).get("leaseCreatedAt") != binding["leaseCreatedAt"]:
+        if not _same_observation(state, proxy.route):
             return  # A delayed failure must not penalize the replacement.
         count = state.get("failures", 0) + 1
         _states[proxy.uid] = {**state, "failures": count, "checkedAt": 0}
@@ -316,7 +345,7 @@ def note_success(proxy):
     if isinstance(proxy, ManagedProxy):
         with account_lock(proxy.uid):
             state = _states.get(proxy.uid, {})
-            if state.get("binding", {}).get("leaseCreatedAt") == proxy.route["binding"]["leaseCreatedAt"]:
+            if _same_observation(state, proxy.route):
                 _states[proxy.uid] = {**state, "failures": 0}
 
 
@@ -326,9 +355,12 @@ def public_route(account):
         binding = route.get("binding") or {}
         return {"policy": "protected_login_route", "key": route.get("key"),
                 **{k: binding.get(k) for k in ("platform", "ip", "nodeHash", "leaseCreatedAt")}}
+    key, platform = identity(account), os.environ.get("WB_RESIN_PLATFORM")
     with _lock:
         state = copy.deepcopy(_states.get(account.uid, {}))
-    return {"policy": "account_lease_auto_recovery", "key": identity(account),
-            "platform": os.environ.get("WB_RESIN_PLATFORM"),
+    if not _same_route(state, key, platform):
+        state = {}
+    return {"policy": "account_lease_auto_recovery", "key": key,
+            "platform": platform,
             **{k: v for k, v in state.get("binding", {}).items() if k != "platformId"},
             **{k: state.get(k) for k in ("status", "checkedAt", "retryAt", "recoveries")}}

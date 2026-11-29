@@ -74,6 +74,31 @@ class ResinTests(unittest.TestCase):
         self.assertNotIn("synthetic-token", receipt)
         self.assertEqual(self.acc.public()["egress"]["platform"], "AppsGlobal")
 
+    @patch.dict(os.environ, {"WB_RESIN_SHORT_KEYS": "1"})
+    def test_previous_proxy_observations_do_not_mutate_short_key_even_with_same_generation(self):
+        old_proxy = self.acc.proxy
+        R.set_short_key(self.acc, "wb-1")
+        self.assertIsNone(R.public_route(self.acc).get("ip"))
+        with self.assertRaises(R.RouteUnavailable):
+            R.reacquire(old_proxy)
+        new_proxy = self.acc.proxy
+        self.assertNotEqual(old_proxy.route["key"], new_proxy.route["key"])
+        self.assertEqual(new_proxy.route["binding"]["leaseCreatedAt"],
+                         old_proxy.route["binding"]["leaseCreatedAt"])
+        R.note_failure(new_proxy, ConnectionResetError())
+        R.note_success(old_proxy)
+        R.note_failure(old_proxy, ConnectionResetError())
+        with self.assertRaises(R.RouteUnavailable):
+            R.reacquire(old_proxy)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(R._states[self.acc.uid]["key"], "wb-1")
+        self.assertEqual(R._states[self.acc.uid]["failures"], 1)
+        with patch.object(R, "_control", side_effect=R.RouteUnavailable("fixture")):
+            R.set_short_key(self.acc, "wb-2")
+            with self.assertRaises(R.RouteUnavailable):
+                self.acc.proxy
+        self.assertNotIn("ip", R.public_route(self.acc))
+
     def test_parallel_acquire_is_single_flight_and_does_not_write_credentials(self):
         values = []
         with patch.object(self.acc, "save") as save:

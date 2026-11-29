@@ -46,6 +46,10 @@ def draining():
     return (data_root() / ".draining").exists()
 
 
+def short_resin_keys_enabled():
+    return os.environ.get("WB_RESIN_SHORT_KEYS") == "1" and bool(os.environ.get("WB_RESIN_PLATFORM"))
+
+
 def daily_enabled():
     # Official terms require a valid conversation in the actual client.
     # Web/API automation is not an activity reward task, including old opt-ins.
@@ -129,6 +133,52 @@ class Bridge:
         self.db.commit()
         self.lock = threading.RLock()
         self.active = 0
+        if short_resin_keys_enabled():
+            self.restore_resin_keys()
+
+    def resin_owners(self):
+        by_ref, by_uid, by_task = {}, {}, {}
+        for task, ref, result in self.db.execute("SELECT id,account_ref,result FROM logins WHERE state='ready'"):
+            try:
+                saved = json.loads(result or "null")
+            except (ValueError, TypeError):
+                saved = None
+            if (isinstance(saved, dict) and saved.get("accountRef") == ref
+                    and saved.get("credentialOwner") == "workbuddy-hub" and saved.get("realm") == "intl"
+                    and isinstance(saved.get("uid"), str) and saved["uid"]):
+                uid = saved["uid"]
+                by_task[task] = ref, uid
+                by_uid.setdefault(uid, set()).add(ref)
+            else:
+                uid = None
+            by_ref.setdefault(ref, set()).add(uid)
+        return by_ref, by_uid, by_task
+
+    def restore_resin_keys(self):
+        # The file is authoritative after save even if its ready receipt was interrupted.
+        for account in tuple(self.pool.accounts):
+            row = self.db.execute("SELECT * FROM logins WHERE id=? AND state='candidate'",
+                                  (account.bridge_task,)).fetchone() if account.bridge_task else None
+            if row is not None:
+                self.reconcile_committed(dict(row), update_resin_keys=False)
+        self.update_resin_keys()
+
+    def update_resin_keys(self):
+        import wb_resin
+
+        by_ref, by_uid, by_task = self.resin_owners()
+        with self.pool._lock:
+            refs, uids = {}, {}
+            for account in self.pool.accounts:
+                refs[account.bridge_ref] = 1 + refs.get(account.bridge_ref, 0)
+                uids[account.uid] = 1 + uids.get(account.uid, 0)
+            for account in self.pool.accounts:
+                ref, uid = account.bridge_ref, account.uid
+                match = re.fullmatch(r"account-hub:([1-9][0-9]{0,18})", ref)
+                proven = bool(match and account.realm == "intl" and account.source == "account-hub"
+                              and refs[ref] == 1 and uids[uid] == 1 and by_ref.get(ref) == {uid}
+                              and by_uid.get(uid) == {ref} and by_task.get(account.bridge_task) == (ref, uid))
+                wb_resin.set_short_key(account, "wb-" + match[1] if proven else "")
 
     def stored(self, task_id):
         row = self.db.execute("SELECT * FROM logins WHERE id=?", (task_id,)).fetchone()
@@ -136,7 +186,7 @@ class Bridge:
             raise ValueError("login task not found")
         return dict(row)
 
-    def persist(self, row):
+    def persist(self, row, *, update_resin_keys=True):
         if row["state"] in {"ready", "failed", "expired", "cancelled"}:
             payload = json.loads(row["payload"])
             for key in ("candidate", "oauthState", "authUrl"):
@@ -145,6 +195,8 @@ class Bridge:
         self.db.execute("UPDATE logins SET state=?,payload=?,result=? WHERE id=?",
                         (row["state"], row["payload"], row.get("result"), row["id"]))
         self.db.commit()
+        if update_resin_keys and row["state"] == "ready" and short_resin_keys_enabled():
+            self.update_resin_keys()
 
     def view(self, row):
         data = json.loads(row["payload"])
@@ -214,7 +266,7 @@ class Bridge:
                 "X-Requested-With": "XMLHttpRequest", "User-Agent": cfg["billing_ua"],
                 "Origin": cfg["origin"], "Referer": cfg["origin"] + "/"}
 
-    def reconcile_committed(self, row):
+    def reconcile_committed(self, row, *, update_resin_keys=True):
         # Account-file commit is authoritative even if its SQLite receipt was
         # interrupted. Cancellation must not discard an already delivered token.
         for account in self.pool.accounts:
@@ -227,7 +279,7 @@ class Bridge:
             if (saved.get("bridgeTask") == row["id"] and saved.get("bridgeRef") == row["account_ref"]
                     and saved.get("uid") == account.uid):
                 row.update(state="ready", result=json.dumps(public_account(account)))
-                self.persist(row)
+                self.persist(row, update_resin_keys=update_resin_keys)
                 return self.view(row)
         return None
 
@@ -397,11 +449,21 @@ class Bridge:
             candidate = accounts.Account(data["candidate"])
             if not candidate.refresh_token:
                 raise ValueError("WorkBuddy did not issue an offline credential")
-            uid, nickname = accounts.fetch_account_profile(candidate)
+            if short_resin_keys_enabled():
+                uid, nickname = accounts.fetch_account_profile(candidate, login_route=True)
+            else:
+                uid, nickname = accounts.fetch_account_profile(candidate)
             if uid != candidate.uid:
                 raise ValueError("WorkBuddy profile identity is unavailable or mismatched")
             candidate.nickname = nickname or data.get("githubLogin") or uid[:8]
             with self.pool._lock:
+                ref = row["account_ref"]
+                if any(account.bridge_ref == ref and account.uid != uid for account in self.pool.accounts):
+                    raise ValueError("Account Hub reference already belongs to another WorkBuddy identity")
+                if short_resin_keys_enabled() and re.fullmatch(r"account-hub:[1-9][0-9]{0,18}", ref):
+                    by_ref, by_uid, _ = self.resin_owners()
+                    if by_ref.get(ref, {uid}) != {uid} or by_uid.get(uid, {ref}) != {ref}:
+                        raise ValueError("Account Hub reference or WorkBuddy identity was already assigned")
                 existing = self.pool.get(uid)
                 if existing:
                     if existing.bridge_ref != row["account_ref"]:
