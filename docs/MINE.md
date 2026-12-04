@@ -1,5 +1,10 @@
 # mine 分支维护 / Maintaining mine
 
+2026-12-04：日常验证以 `mine.yml` 的一次运行包和短 HTTP 为准；下文历史矩阵与浏览器验收记录
+不再作为每次更新的强制步骤。完整兼容检查仅用于显式诊断或正式标签发布。
+Daily verification uses one runtime package and short HTTP checks in `mine.yml`.
+Historical matrix and browser records below are not daily gates; extended checks are explicit or tag-release work.
+
 `main` 跟随 `ardeyouxipianyi/workbuddy2api-hub:main`；`mine` 以最新上游为父链，
 仅把仍有价值的个性化修改按职责追加成提交。上游已覆盖或实现更好的功能直接采用上游，
 不为保留旧提交而重复实现。修复在最终验收前折叠进对应职责。

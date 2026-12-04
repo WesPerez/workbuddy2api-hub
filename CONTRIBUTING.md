@@ -1,5 +1,15 @@
 # 贡献指南 · PR 提交规范
 
+## 当前日常验证规则（2026-12-04） / Daily verification
+
+用户要求日常更新只运行 `mine.yml` 的短 HTTP 检查和一次运行包构建，目标约五分钟。
+下文全套矩阵、浏览器与真实上游请求的强制门槛不适用于日常提交；专项诊断按需手动运行。
+正式 `v*` 标签发布仍使用 `tests.yml` 的兼容矩阵及版本检查。
+
+Daily changes use the short HTTP checks and single runtime package in `mine.yml`, targeting about five minutes.
+The historical full-matrix, browser and live-provider gates below do not apply to daily commits.
+Run extended diagnostics explicitly; `v*` releases retain their compatibility and version checks.
+
 > 适用：给本仓库提 Issue / PR 的所有人（包括维护者自己）。
 > 目标：每个改动都能被**独立评审、独立回滚**，并且**不把别人已经合进 main 的工作弄丢**。
 
