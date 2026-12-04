@@ -51,6 +51,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='workbuddy-hub-package-check-', dir=os.environ['RUNNER_TEMP']) as check:
         subprocess.run([sys.executable, '-B', 'scripts/install.py', '--archive', str(output), '--sha', sha,
                         '--sha256', checksum, '--root', check], cwd=root, check=True)
+        subprocess.run(['sudo', 'unshare', '--net', '--', 'bash', '-euc',
+                        'ip link set lo up; exec runuser -u "$1" -- "$2" -B "$3" "$4" "$5"',
+                        '--', os.environ['USER'], sys.executable,
+                        str(root / 'scripts/http-smoke.py'), str(Path(check) / 'releases' / sha), sha],
+                       cwd=root, check=True)
     print(output)
 
 

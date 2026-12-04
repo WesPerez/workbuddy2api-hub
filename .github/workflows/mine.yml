@@ -4,7 +4,12 @@ name: Verify and Package Mine
   push:
     branches:
     - mine
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      extended:
+        description: Run targeted updater and protocol regressions
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -30,7 +35,8 @@ jobs:
     - uses: actions/setup-node@v4
       with:
         node-version: '22'
-    - name: Check HTTP startup and health
+    - name: Run targeted updater and protocol regressions
+      if: inputs.extended == true
       run: |
         python3 -B tests/_test_updater_health_gate.py
         python3 -B tests/_test_health_probe_logging.py
