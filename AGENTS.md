@@ -1,17 +1,12 @@
-## CI 精简约定（用户于 2026-12-04 明确要求，优先于下文旧验收要求）
+# WorkBuddy Hub 开发约定
 
-- 日常 CI 目标为首次 job 开始到末个 job 结束尽量不超过 5 分钟，不包含排队。冷构建如超过目标先优化缓存，不设置 5 分钟硬杀制造失败重跑。
-- 一次源码提交只构建一次发布制品，复用依赖与编译缓存；默认只做短 HTTP 健康、静态资源、鉴权及本次相关的小检查。
-- 界面验证默认改为 HTTP，不安装/启动 Chromium、Playwright、Selenium，不做截图或桌面/手机双矩阵。全量测试、race、性能对比、旧版重建、迁移矩阵、长时间空闲/重试观察只在用户明确要求或本次具体问题需要时单独执行。
-- 不以格式、覆盖率、固定资源数字、历史回执、完整旧测试矩阵等增加日常准入门槛；真实构建错误、HTTP 失败、错误版本或损坏制品仍需修复。不得伪造未执行检查通过。
-- 修改先集中完成静态审查与轻量检查，再批量提交；push 后用 gci build 复用同一请求，失败先定位同源问题，不逐项重跑或追加 dispatch。
-- 保留完整源码 SHA、产物摘要、正式发布入口、现有发布/数据锁和必要健康检查。精简 CI 不改变生产账号数据、当前业务保护或应用功能。
+- Account Hub 管来源身份，WorkBuddy 独占 access/refresh token 写入；令牌和路由分别 CAS。业务链及责任以[维护说明](docs/MINE.md)和[来源桥接](docs/account-hub-bridge.md)为准。
+- 托管出口失败即停止，不绕过代理；国际站自动会话默认关闭。未知模型 POST 保留原提交身份观察，不盲重放。保留账号锁、当前身份、预算和取消。
+- 复用公共链路与配置；读写限定范围，大数据分批或流式处理，无变化不重复写入。循环、缓存和后台任务有预算、容量及退出条件；性能改动用同工作量证据核验。公共会话、路由与 UI 配置复用现有实现，不能混用配置值与实际状态。
+- 行为变化同步对应职责与流程；按[健康阶段](docs/updater-health-phases.md)区分存活、就绪和业务结果，[诊断](docs/health-gate-diagnostics.md)保持脱敏。真实上游烟测只在相关协议/发布风险需要时进行。
+- 维护 `mine`，使用 `mine.yml` 原 push 请求及现有原生发布入口；未知业务结果不能用重启“修复”。浏览器需要时只用正式共享服务。
 
+## 验证与收尾
 
-# AGENTS.md — AI / 智能体贡献者须知
-
-处理本仓库的**提交 / 推送 / PR / Issue 等任务前**，必须先读取 [`CONTRIBUTING.md`](CONTRIBUTING.md)，并把其中的「⚡ AI / 智能体贡献者硬性规则」**注入你的执行约束（提示词）**，在任务全程严格遵循。
-
-本服务器只编辑、静态审查和部署 GitHub-hosted CI 已验证产物；不安装依赖、不本地编译或构建。账号凭据、OAuth state、代理密码及请求正文不得写入 Git 或日志。WorkBuddy Hub 是自身 access/refresh token 的唯一写入者；Account Hub 只拥有 GitHub 身份与委托引用。国际自动对话默认关闭，受管出口失效必须停止，禁止直连回落。
-
-同步上游、整理个性化提交或发布前，先读 [`docs/MINE.md`](docs/MINE.md) 的可重复更新流程。按仍有效的功能职责重建提交，不固定条数；候选与最终 SHA 的验证证据分别登记。 / Before upstream synchronization, topic consolidation or release, follow the repeatable procedure in `docs/MINE.md`; group surviving responsibilities rather than targeting a fixed commit count, and verify the final SHA independently.
+- 依赖安装、编译及构建只用 GitHub-hosted CI，本机仅做轻量检查与已有制品验证。检查与风险相称，复用缓存及同一制品，不设统一时长；不影响构建/运行且无必需检查的纯文档变更不跑发布构建。
+- 提交前审查最终差异；需要 CI 时用 `gci build <workflow> --ref <branch>` 跟随原请求。发布核对完整 SHA、摘要、正式锁和健康。成果保全且无活动引用后清理任务分支、工作树及临时资料；保护业务数据、凭据和有效恢复组。

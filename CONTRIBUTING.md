@@ -2,11 +2,11 @@
 
 ## 当前日常验证规则（2026-12-04） / Daily verification
 
-用户要求日常更新只运行 `mine.yml` 的短 HTTP 检查和一次运行包构建，目标约五分钟。
+用户要求日常更新只运行 `mine.yml` 的短 HTTP 检查和一次运行包构建，复用缓存与同一制品，避免无关矩阵和重复构建，不设统一分钟目标。
 下文全套矩阵、浏览器与真实上游请求的强制门槛不适用于日常提交；专项诊断按需手动运行。
 正式 `v*` 标签发布仍使用 `tests.yml` 的兼容矩阵及版本检查。
 
-Daily changes use the short HTTP checks and single runtime package in `mine.yml`, targeting about five minutes.
+Daily changes use the short HTTP checks and single runtime package in `mine.yml`, reusing caches and artifacts without a fixed duration target.
 The historical full-matrix, browser and live-provider gates below do not apply to daily commits.
 Run extended diagnostics explicitly; `v*` releases retain their compatibility and version checks.
 
@@ -20,14 +20,8 @@ Run extended diagnostics explicitly; `v*` releases retain their compatibility an
 1. **提交文本**
    - 主题（commit subject / PR 标题）：**简洁**；中文或中英双语，格式沿用第 2 节（`<type>(<scope>): 摘要`）；
    - 内容与评论（commit 正文、PR 描述、Review / Issue 回复）：**中英双语**。
-2. **提交前必须完成冒烟测试（硬性门禁，全过才允许提交 / 推送）**
-   - **端口**：默认 `8788` 被正在运行的服务占用时，**不要停它**（可能是活跃的对话链路），改用其它隔离端口（如 `8799`）起测试实例；
-   - **Web**：面板必须能打开——页面正常加载、可登录、无 JS 报错；
-   - **服务**：必须能正常启动，日志无报错；
-   - **端到端请求**：模拟发送真实请求并**正常收到响应**——不只是面板 / 前后端往返，要覆盖 **网关 → WorkBuddy 上游** 的完整链路：账号 token 正常注入、上游正常应答，收到真实模型回复才算通过。
-3. 冒烟测试任一项失败：**先修复再提交**，不得以「CI 会跑」为由跳过。
-
-> 由来：一次「拉最新后请求全挂」的链路事故表明本地测试全绿 ≠ 网关链路可用。冒烟测试刻意覆盖到上游真实响应，就是为了在提交前拦住这类问题。
+2. **按变更范围验证**：普通提交用相关静态/HTTP 检查；涉及上游协议、令牌注入或发布链路时，才增加相应隔离场景和真实上游烟测。使用隔离端口，不停止活跃对话服务。分别报告实际运行与未覆盖项，不把模拟成功称为真实模型成功。
+3. 已确认的产品回归先修复；不为文档或小范围变更强制全量套件、浏览器和真实模型请求。
 
 ## 0. 三条底线
 
@@ -37,12 +31,12 @@ Run extended diagnostics explicitly; `v*` releases retain their compatibility an
 
 > 为什么把这三条放在最前面：issue #270。一次解冲突「取一侧」的合并让 `dashboard.html` 整块消失（#265 表头排序 / #261 签到记录 / #262 更新检查 / #263 优先调度设置 UI），CI 6 红；排查、返工、回退的成本远超事前多花的那几分钟。
 
-## 1. 提交前自查（本地必须全过）
+## 1. 按变更选择的检查
 
 | 检查 | 做法 |
 |---|---|
 | 分支基线 | 基于**最新** main（rebase / 重放补丁），别带着旧基线提 PR |
-| 测试全绿 | `python tests/run_all.py`（全部套件；CI 里并行跑 `--jobs 4`）。JS 套件需要 PATH 上有 `node`，缺失会跳过并提示——补上 node 再跑；单跑一个套件：`python tests/_test_xxx.py` |
+| 测试全绿 | 相关套件；完整 `python tests/run_all.py` 仅用于兼容/标签发布或专项诊断（CI 可并行 `--jobs 4`）。JS 套件需要 PATH 上有 `node`，缺失会跳过并提示——补上 node 再跑；单跑一个套件：`python tests/_test_xxx.py` |
 | 干净检出 | 跑完矩阵后 `python scripts/check_clean_checkout.py`（CI 会钉：套件不许写脏仓库） |
 | 套件计数 | 新增/删除测试套件后，同步 README 的「N 个套件：X 个 Python + Y 个 JS」（有测试钉住） |
 | 依赖口径 | 保持**纯 Python 标准库**、兼容 **Python 3.9**（CI 矩阵：3.9 / 3.12 × Ubuntu / Windows） |
@@ -65,7 +59,7 @@ Run extended diagnostics explicitly; `v*` releases retain their compatibility an
 
 ## 3. CI 与合并
 
-- **三条腿全绿才算过**：`ubuntu 3.9`、`ubuntu 3.12`、`windows 3.12`（`tag matches source version` 只在打标签时跑，PR 上 skipped 属正常）。
+- **标签发布的兼容矩阵**：`ubuntu 3.9`、`ubuntu 3.12`、`windows 3.12`（`tag matches source version` 只在打标签时跑，PR 上 skipped 属正常）。
 - **冲突怎么解**：在分支上解，**两边都留**（不要「取一侧」）；解完 push 回分支让 CI 重跑。**不要**在本地把冲突解掉后直接 push main——PR 触发的 CI 看不到那条路。
 - **回滚检查（revert guard）**：核对 GitHub 预计算的合并结果——base 自 merge-base 以来新增的代码行不许消失（本 PR 自己删的除外）。红了：
   1. 推荐：把分支 rebase 到最新 main，检查自动转绿；
